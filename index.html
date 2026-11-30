@@ -483,10 +483,8 @@ function mostrarPedido(r, soConsulta = false) {
   else if (faltando.length) aviso = `<div class="bloqueio"><b>✖ FALTA ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1].toUpperCase()).join(" E ")}</b><br>Este pedido ainda não passou por ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(" e ")}.<br>NÃO foi registrado. Bipe primeiro lá.</div>`;
   else if (jaFez) aviso = `<div class="msg aviso">A ${esc(sessao.rotulo_setor)} deste pedido já foi registrada${quando}. Confirmar de novo conta como <b>retrabalho</b>.</div>`;
   else if (antes.length) aviso = `<div class="msg aviso">Ainda falta: ${antes.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(", ")}.</div>`;
-  const arte = r.arte ? `<div class="arte-box"><div class="arte-tit">ARTE DO DESIGNER</div>
-      <img src="${r.arte.imagem}" alt="arte">
-      <div class="arte-quem">Arte de <b>${esc(r.arte.designer || "—")}</b></div>
-      <div class="arte-arq">${esc(r.arte.arquivo || "")}</div></div>` : "";
+  p.arte = r.arte || null;               // vai junto pra tela de "Produção registrada!"
+  const arte = quadroArte(p.arte);
   $("cartao").innerHTML = `
     <div class="ped-lado${arte ? "" : " sem-arte"}"><div>
     <div class="ped-topo">${icone}<div><h2>${esc(p.pedido_up)}</h2>
@@ -518,6 +516,15 @@ function jaFezAntes(et, meu) { return et.concluidas.includes(meu); }
 // O PEDIDO COMO O DESIGNER VÊ (Rodrigo, 24/11/2026): marketplace, foto do
 // produto, nome do anúncio, SKU, variação, quantidade e total de peças --
 // também DEPOIS de registrar (antes, a tela verde só dizia o número).
+// O quadro da ARTE PRINCIPAL (30/11/2026): no cartão do bip E na tela de
+// "Produção registrada!" -- é essa que a Prensa vê depois de cada bip.
+function quadroArte(arte) {
+  return arte ? `<div class="arte-box"><div class="arte-tit">ARTE DO DESIGNER</div>
+      <img src="${arte.imagem}" alt="arte">
+      <div class="arte-quem">Arte de <b>${esc(arte.designer || "—")}</b></div>
+      <div class="arte-arq">${esc(arte.arquivo || "")}</div></div>` : "";
+}
+
 function blocoPedido(p) {
   const icone = MKT.includes(p.plataforma) ? `<img class="mkt" src="marketplaces/${p.plataforma}.png" alt="">`
     : `<div class="mkt" style="display:flex;align-items:center;justify-content:center;font-size:22px">🛍</div>`;
@@ -525,10 +532,12 @@ function blocoPedido(p) {
       ${i.imagem && /^https?:\/\//.test(i.imagem) ? `<img class="foto" loading="lazy" src="${esc(i.imagem.replace(/^http:/, "https:"))}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="foto"></div>'}
       <div><b>${esc(i.nome || "SKU " + i.sku)}</b>
       <span>SKU ${esc(i.sku)}${i.variacao ? " · " + esc(i.variacao) : ""} · qtd ${i.quantidade}</span></div></div>`).join("");
-  return `<div class="ped-topo" style="text-align:left">${icone}<div><h2>Pedido ${esc(p.pedido_up)}</h2>
+  const arte = quadroArte(p.arte);
+  return `<div class="ped-lado${arte ? "" : " sem-arte"}" style="text-align:left"><div>
+    <div class="ped-topo">${icone}<div><h2>Pedido ${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}</div></div></div>
-    <div class="itens" style="text-align:left">${itens}</div>
-    <div class="total">Total de peças: ${p.pecas}</div>`;
+    <div class="itens">${itens}</div>
+    <div class="total">Total de peças: ${p.pecas}</div></div>${arte}</div>`;
 }
 
 // MOCKUP DA DESIGNER (Rodrigo, 23/11/2026): "na prensa, ao bipar, aparece
@@ -739,7 +748,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // só chegava quando alguém recarregasse. A cada 5 min confere o versao.txt
 // do site e, se mudou, recarrega -- só com a tela parada (sem pedido aberto,
 // sem comemoração na tela), pra nunca atrapalhar um bip.
-const VERSAO_PAGINA = "2026-11-30d";
+const VERSAO_PAGINA = "2026-11-30e";
 setInterval(async () => {
   try {
     const v = (await (await fetch("versao.txt?t=" + Date.now(), {cache: "no-store"})).text()).trim();
