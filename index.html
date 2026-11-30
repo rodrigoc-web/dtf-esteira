@@ -260,6 +260,8 @@ async function chamar(acao, dados = {}) {
   try { j = await r.json(); } catch {}
   if (r.status === 401 && acao !== "entrar") { sair(j.erro || "Entre de novo."); throw new Error(j.erro || "Entre de novo."); }
   if (!r.ok) throw new Error(j.erro || "Falha no servidor. Tente de novo.");
+  // Login renovado a cada uso (30/11/2026): o tablet não cai por tempo.
+  if (j.ficha_nova && sessao) { sessao.ficha = j.ficha_nova; guardar.por("esteira_sessao", sessao); }
   return j;
 }
 
@@ -694,7 +696,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // só chegava quando alguém recarregasse. A cada 5 min confere o versao.txt
 // do site e, se mudou, recarrega -- só com a tela parada (sem pedido aberto,
 // sem comemoração na tela), pra nunca atrapalhar um bip.
-const VERSAO_PAGINA = "2026-11-30a";
+const VERSAO_PAGINA = "2026-11-30b";
 setInterval(async () => {
   try {
     const v = (await (await fetch("versao.txt?t=" + Date.now(), {cache: "no-store"})).text()).trim();
