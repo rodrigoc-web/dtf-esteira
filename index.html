@@ -77,12 +77,22 @@ header .quem span{font-size:12px;color:#C7CCD6}
 .ped-topo h2{margin:0;font-size:22px} .ped-topo .sub{color:var(--sub);font-size:13px}
 .etapas{display:flex;gap:6px;margin:14px 0 6px;flex-wrap:wrap}
 .etapa{padding:6px 11px;border-radius:999px;font-size:13px;font-weight:600;background:#F3F4F6;color:var(--sub)}
+/* Arte do designer ao lado do pedido (30/11/2026: "referência anti-erros") */
+.ped-lado{display:grid;grid-template-columns:1fr 300px;gap:14px;align-items:start}
+.ped-lado.sem-arte{grid-template-columns:1fr}
+.etapas{align-items:flex-start}
+.arte-box{border:2px solid var(--borda);border-radius:12px;padding:10px;background:#fff;text-align:center}
+.arte-box img{width:100%;border-radius:8px;background:#EBEEF2;display:block}
+.arte-tit{font-size:12px;font-weight:800;color:var(--sub);letter-spacing:.06em;margin-bottom:8px;text-align:left}
+.arte-quem{margin-top:8px;font-size:15px}
+.arte-arq{font-size:11px;color:var(--sub);word-break:break-word;margin-top:2px}
+@media (max-width:620px){.ped-lado{grid-template-columns:1fr}}
 .etapa.feita{background:var(--ok-bg);color:var(--ok)} .etapa.minha{outline:2px solid var(--verde-esc)}
 .itens{margin-top:10px;display:flex;flex-direction:column;gap:10px;max-height:46vh;overflow:auto}
 .item{display:flex;gap:12px;align-items:flex-start}
-.foto{width:76px;height:76px;border-radius:10px;background:#F3F4F6;object-fit:cover;flex:none}
-.item b{display:block;font-size:15px} .item span{color:var(--sub);font-size:13px}
-.total{font-size:22px;font-weight:800;color:var(--info);margin:12px 0 4px}
+.foto{width:104px;height:104px;border-radius:12px;background:#F3F4F6;object-fit:cover;flex:none}
+.item b{display:block;font-size:19px;line-height:1.25} .item span{color:var(--sub);font-size:16px;display:block;margin-top:4px}
+.total{font-size:28px;font-weight:800;color:var(--info);margin:14px 0 4px}
 .confirmar{width:100%;height:68px;border-radius:14px;background:var(--verde);color:var(--sobre-verde);font-size:21px;font-weight:800;margin-top:10px}
 .confirmar:disabled{opacity:.5}
 .feito{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;min-height:300px;justify-content:center}
@@ -407,13 +417,40 @@ async function buscar() {
   cartaoMsg("info", "Buscando pedido…", codigo);
   try {
     const r = await chamar("buscar", {codigo});
-    mostrarPedido(r);
+    if (r.resultados) mostrarResultados(r);     // nome da arte (30/11/2026)
+    else mostrarPedido(r);
   } catch (e) {
     cartaoMsg("erro", "Não deu pra ler", e.message); bip(false);
   } finally { ocupado = false; focar(); }
 }
 
-function mostrarPedido(r) {
+// BUSCA PELO NOME DA ARTE (Rodrigo, 30/11/2026): sem a etiqueta, acha o
+// pedido pelo nome do arquivo da arte. Tocar num pedido abre o cartão SEM
+// registrar sozinho (é consulta); o botão Confirmar fica disponível.
+function mostrarResultados(r) {
+  const itens = r.resultados.map((a, i) => `<button class="btn contorno" data-i="${i}"
+      style="width:100%;margin-top:8px;text-align:left;height:auto;padding:10px 12px;display:block">
+      <b style="color:var(--info,#3B82F6)">${esc(a.pedido_up)}</b> · ${esc(a.arquivo)}<br>
+      <span style="font-size:12px;opacity:.75">Arte de ${esc(a.designer || "—")} · ${esc(String(a.status || "").toLowerCase())}${a.folha ? " · folha " + esc(a.folha) : ""}</span>
+    </button>`).join("");
+  $("cartao").innerHTML = `<div style="font-weight:700;font-size:17px">Arte "${esc(r.termo)}" · ${r.resultados.length} pedido(s)</div>
+    <div class="msg aviso">Toque no pedido pra ver. É só consulta: nada é registrado sozinho.</div>${itens}
+    <button class="btn contorno" style="width:100%;margin-top:10px;height:48px" id="cancelar">Cancelar</button>`;
+  $("cartao").querySelectorAll("button[data-i]").forEach((b) => b.onclick = () => abrirConsulta(r.resultados[+b.dataset.i].pedido_up));
+  $("cancelar").onclick = () => { cartaoVazio(); focar(); };
+  bip(true);
+}
+
+async function abrirConsulta(pedidoUp) {
+  if (ocupado) return;
+  ocupado = true;
+  cartaoMsg("info", "Abrindo pedido…", pedidoUp);
+  try { mostrarPedido(await chamar("buscar", {codigo: pedidoUp}), true); }
+  catch (e) { cartaoMsg("erro", "Não deu pra abrir", e.message); bip(false); }
+  finally { ocupado = false; focar(); }
+}
+
+function mostrarPedido(r, soConsulta = false) {
   const p = r.pedido, et = r.etapa, meu = sessao.setor;
   // BIPOU, CONFIRMOU (Rodrigo, 12/11/2026): sem tocar em Confirmar. Etapa já
   // feita: bloqueio vermelho (retrabalho só com o administrador).
@@ -446,13 +483,19 @@ function mostrarPedido(r) {
   else if (faltando.length) aviso = `<div class="bloqueio"><b>✖ FALTA ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1].toUpperCase()).join(" E ")}</b><br>Este pedido ainda não passou por ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(" e ")}.<br>NÃO foi registrado. Bipe primeiro lá.</div>`;
   else if (jaFez) aviso = `<div class="msg aviso">A ${esc(sessao.rotulo_setor)} deste pedido já foi registrada${quando}. Confirmar de novo conta como <b>retrabalho</b>.</div>`;
   else if (antes.length) aviso = `<div class="msg aviso">Ainda falta: ${antes.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(", ")}.</div>`;
+  const arte = r.arte ? `<div class="arte-box"><div class="arte-tit">ARTE DO DESIGNER</div>
+      <img src="${r.arte.imagem}" alt="arte">
+      <div class="arte-quem">Arte de <b>${esc(r.arte.designer || "—")}</b></div>
+      <div class="arte-arq">${esc(r.arte.arquivo || "")}</div></div>` : "";
   $("cartao").innerHTML = `
+    <div class="ped-lado${arte ? "" : " sem-arte"}"><div>
     <div class="ped-topo">${icone}<div><h2>${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}${p.venda ? " · venda " + esc(p.venda) : ""}</div></div></div>
     <div class="etapas">${ETAPAS.filter(([k]) => ordem.includes(k) || et.concluidas.includes(k)).map(([k, n]) => `<span class="etapa${et.concluidas.includes(k) ? " feita" : ""}${k === meu ? " minha" : ""}">${et.concluidas.includes(k) ? "✓ " : ""}${n}</span>`).join("")}</div>
     ${p.sem_cadastro ? `<div class="msg aviso">Etiqueta ainda sem cadastro no sistema (não passou por computador). Registrada pelo código da etiqueta; os itens aparecem quando o pedido for consultado.</div>` : `<div style="font-weight:700;margin-top:6px">Itens (${p.itens.length})</div>`}
     <div class="itens">${itens}</div>
     <div class="total">Total de peças: ${p.pecas}</div>
+    </div>${arte}</div>
     <div id="mockupBox" data-pedido="${esc(p.pedido_up)}"></div>
     ${aviso}
     ${jaFez && !bloqueado ? `<button class="confirmar" id="confirmar" style="background:#F59E0B">↻ Registrar RETRABALHO — ${esc(sessao.rotulo_setor)}</button>` : ""}
@@ -466,7 +509,7 @@ function mostrarPedido(r) {
   // aqui dentro, o "ocupado" da busca ainda estava ligado e o confirmar()
   // desistia calado -- buscava o pedido e não registrava nada. O botão
   // "Confirmar" fica de reserva se o automático falhar.
-  if (!jaFez) setTimeout(() => confirmar(p), 0);
+  if (!jaFez && !soConsulta) setTimeout(() => confirmar(p), 0);
   else bip(true);
 }
 
@@ -696,7 +739,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // só chegava quando alguém recarregasse. A cada 5 min confere o versao.txt
 // do site e, se mudou, recarrega -- só com a tela parada (sem pedido aberto,
 // sem comemoração na tela), pra nunca atrapalhar um bip.
-const VERSAO_PAGINA = "2026-11-30b";
+const VERSAO_PAGINA = "2026-11-30d";
 setInterval(async () => {
   try {
     const v = (await (await fetch("versao.txt?t=" + Date.now(), {cache: "no-store"})).text()).trim();
