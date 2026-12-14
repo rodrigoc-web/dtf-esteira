@@ -55,6 +55,8 @@ header .quem span{font-size:12px;color:#C7CCD6}
 .msg.erro{background:var(--erro-bg);color:var(--erro)} .msg.aviso{background:var(--aviso-bg);color:var(--aviso)}
 .bloqueio{background:var(--erro);color:#fff;border-radius:14px;padding:16px;margin-top:12px;text-align:center;font-size:17px;line-height:1.5}
 .bloqueio b{font-size:21px}
+#rede{background:#B45309;color:#fff;text-align:center;font-weight:700;font-size:16px;padding:10px 14px}
+#fila{margin-top:8px;font-weight:700;font-size:15px}
 
 /* Esteira */
 #esteira{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:16px;padding:16px;
@@ -173,6 +175,7 @@ header .quem span{font-size:12px;color:#C7CCD6}
   <div class="quem oculto" id="quem"><b id="quemNome"></b><span id="quemSetor"></span></div>
   <button class="sair oculto" id="sair">Sair</button>
 </header>
+<div id="rede" class="oculto">⚠ Internet instável. Espere o aviso sumir antes de bipar.</div>
 
 <!-- ── Login ─────────────────────────────────────────────────────────── -->
 <main id="login" class="oculto">
@@ -206,6 +209,7 @@ header .quem span{font-size:12px;color:#C7CCD6}
         <button class="btn verde" id="buscar">Buscar</button>
       </div>
       <div class="dica">Bipe a etiqueta de envio ou a DANFE. O pedido precisa ter passado pelo Design.</div>
+      <div id="fila" class="oculto"></div>
     </div>
     <div class="card" id="cartao"></div>
   </section>
@@ -256,18 +260,37 @@ const guardar = {
 let sessao = guardar.ler("esteira_sessao");   // {ficha, nome, setor, rotulo_setor}
 let pedidoAtual = null, ocupado = false, timerPainel = null;
 
+// TEMPO LIMITE (Rodrigo, 14/12/2026): com a internet da fábrica oscilando a
+// resposta nunca chegava e a tela ficava presa em "Buscando pedido…",
+// ignorando os bips seguintes. Agora desiste, avisa e aceita o próximo.
+const TEMPO = {buscar:10000, registrar:12000, entrar:15000, operadores:12000, painel:12000, mockup:25000};
+class ErroDeRede extends Error {}
+let voltaRede = 0;
+function rede(ok) {
+  $("status").className = "status " + (ok ? "on" : "off");
+  $("rede").classList.toggle("oculto", ok);
+  clearTimeout(voltaRede);
+  // Caiu: confere de novo em 5 s, pro aviso sumir sozinho quando voltar.
+  if (!ok && sessao) voltaRede = setTimeout(() => { if (!ocupado) atualizarPainel(); else rede(false); }, 5000);
+}
+window.addEventListener("offline", () => rede(false));
+window.addEventListener("online", () => { if (sessao) atualizarPainel(); });
+
 async function chamar(acao, dados = {}) {
-  let r;
+  const corte = new AbortController();
+  const relogio = setTimeout(() => corte.abort(), TEMPO[acao] || 12000);
+  let r, j = {};
   try {
-    r = await fetch(API, {method:"POST", headers:{"content-type":"application/json"},
+    r = await fetch(API, {method:"POST", headers:{"content-type":"application/json"}, signal: corte.signal,
       body: JSON.stringify({acao, ...dados, ficha: sessao?.ficha})});
+    const texto = await r.text();
+    try { j = JSON.parse(texto); } catch (e) { if (r.ok) throw e; }   // resposta cortada no meio = rede
   } catch {
-    $("status").className = "status off";
-    throw new Error("Sem internet. Confira o Wi-Fi do tablet.");
-  }
-  $("status").className = "status on";
-  let j = {};
-  try { j = await r.json(); } catch {}
+    rede(false);
+    throw new ErroDeRede(corte.signal.aborted ? "A internet demorou demais pra responder. Bipe de novo."
+      : "Sem internet. Confira o Wi-Fi do tablet e bipe de novo.");
+  } finally { clearTimeout(relogio); }
+  rede(true);
   if (r.status === 401 && acao !== "entrar") { sair(j.erro || "Entre de novo."); throw new Error(j.erro || "Entre de novo."); }
   if (!r.ok) throw new Error(j.erro || "Falha no servidor. Tente de novo.");
   // Login renovado a cada uso (30/11/2026): o tablet não cai por tempo.
@@ -354,6 +377,7 @@ async function entrar() {
 }
 function sair(msg) {
   sessao = null; guardar.por("esteira_sessao", null); pedidoAtual = null;
+  fila = []; desenharFila();
   clearInterval(timerPainel); telaLogin(msg);
 }
 $("sair").onclick = () => { if (confirm("Sair da Esteira?")) sair(); };
@@ -374,7 +398,7 @@ function telaEsteira() {
   $("quemNome").textContent = sessao.nome; $("quemSetor").textContent = sessao.rotulo_setor;
   $("painelTitulo").textContent = `${sessao.rotulo_setor} hoje`;
   cartaoVazio(); focar(); atualizarPainel();
-  clearInterval(timerPainel); timerPainel = setInterval(atualizarPainel, 30000);
+  clearInterval(timerPainel); timerPainel = setInterval(() => { if (!ocupado) atualizarPainel(); }, 30000);
 }
 function focar() {
   const c = $("codigo");
@@ -410,18 +434,61 @@ function cartaoMsg(tipo, titulo, texto) {
     <span>${esc(texto || "")}</span></div>`;
 }
 
-async function buscar() {
+// FILA DE BIPS (14/12/2026): quem bipa enquanto o anterior ainda está sendo
+// registrado entra na fila e é processado em seguida. Antes o código ficava
+// no campo e grudava no próximo ("{...48806348603...}{...48807665508...}"), e os
+// dois eram recusados. Só segue sozinha enquanto dá certo: se um falhar, para
+// e diz quais etiquetas precisam ser bipadas de novo -- nenhuma some calada.
+let fila = [], emCurso = "";
+const chaveDoBip = (s) => (s.match(/"id"\s*:\s*"?([^",}\s]+)/) || [, s])[1];
+function desenharFila() {
+  $("fila").classList.toggle("oculto", !fila.length);
+  $("fila").textContent = fila.length ? `⏳ ${fila.length} etiqueta(s) esperando a vez` : "";
+}
+function buscar() {
   const c = $("codigo"), codigo = c.value.trim();
-  if (!codigo || ocupado) return;
-  c.value = ""; ocupado = true;
-  cartaoMsg("info", "Buscando pedido…", codigo);
+  c.value = "";
+  if (!codigo) return;
+  if (!ocupado) return processar(codigo);
+  // a mesma etiqueta bipada de novo porque "não foi": já está a caminho
+  const chave = chaveDoBip(codigo);
+  if (chave !== emCurso && !fila.some((x) => chaveDoBip(x) === chave)) { fila.push(codigo); desenharFila(); }
+}
+
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function buscarNoServidor(codigo) {
+  try { return await chamar("buscar", {codigo}); }
+  catch (e) {
+    if (!(e instanceof ErroDeRede)) throw e;
+    cartaoMsg("info", "Internet lenta, tentando de novo…", chaveDoBip(codigo));
+    await esperar(1500);
+    return await chamar("buscar", {codigo});     // só consulta: pode repetir sem risco
+  }
+}
+
+async function processar(codigo) {
+  ocupado = true; emCurso = chaveDoBip(codigo);
+  let registrou = false;
+  cartaoMsg("info", "Buscando pedido…", emCurso);
   try {
-    const r = await chamar("buscar", {codigo});
+    const r = await buscarNoServidor(codigo);
     if (r.resultados) mostrarResultados(r);     // nome da arte (30/11/2026)
-    else mostrarPedido(r);
+    // Registra AQUI, sem soltar o "ocupado" no meio: um bip que caísse entre a
+    // busca e o registro fazia o pedido não ser gravado, sem aviso nenhum.
+    else if (mostrarPedido(r)) registrou = await registrarPedido(r.pedido);
   } catch (e) {
-    cartaoMsg("erro", "Não deu pra ler", e.message); bip(false);
-  } finally { ocupado = false; focar(); }
+    cartaoMsg("erro", "Não deu pra ler" + (e instanceof ErroDeRede ? " " + emCurso : ""), e.message); bip(false);
+  } finally { ocupado = false; emCurso = ""; focar(); }
+  seguirFila(registrou);
+}
+
+function seguirFila(deuCerto) {
+  if (!sessao) return;
+  if (!fila.length) { if (deuCerto) atualizarPainel(); return; }
+  if (deuCerto) { const proximo = fila.shift(); desenharFila(); processar(proximo); return; }
+  const sobraram = fila.map(chaveDoBip); fila = []; desenharFila();
+  $("cartao").insertAdjacentHTML("afterbegin", `<div class="bloqueio" style="margin:0 0 12px"><b>BIPE DE NOVO ${sobraram.length} ETIQUETA(S)</b><br>
+    Foram bipadas depois desta e NÃO foram registradas:<br>${sobraram.map(esc).join("<br>")}</div>`);
 }
 
 // BUSCA PELO NOME DA ARTE (Rodrigo, 30/11/2026): sem a etiqueta, acha o
@@ -448,8 +515,10 @@ async function abrirConsulta(pedidoUp) {
   try { mostrarPedido(await chamar("buscar", {codigo: pedidoUp}), true); }
   catch (e) { cartaoMsg("erro", "Não deu pra abrir", e.message); bip(false); }
   finally { ocupado = false; focar(); }
+  seguirFila(false);
 }
 
+/** Desenha o cartão. Devolve true se é pra registrar em seguida. */
 function mostrarPedido(r, soConsulta = false) {
   const p = r.pedido, et = r.etapa, meu = sessao.setor;
   // BIPOU, CONFIRMOU (Rodrigo, 12/11/2026): sem tocar em Confirmar. Etapa já
@@ -483,6 +552,7 @@ function mostrarPedido(r, soConsulta = false) {
   else if (faltando.length) aviso = `<div class="bloqueio"><b>✖ FALTA ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1].toUpperCase()).join(" E ")}</b><br>Este pedido ainda não passou por ${faltando.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(" e ")}.<br>NÃO foi registrado. Bipe primeiro lá.</div>`;
   else if (jaFez) aviso = `<div class="msg aviso">A ${esc(sessao.rotulo_setor)} deste pedido já foi registrada${quando}. Confirmar de novo conta como <b>retrabalho</b>.</div>`;
   else if (antes.length) aviso = `<div class="msg aviso">Ainda falta: ${antes.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(", ")}.</div>`;
+  p.vezes = vezesNoSetor(r);             // pra conferir depois, se a resposta do registro se perder
   p.arte = r.arte || null;               // vai junto pra tela de "Produção registrada!"
   const arte = quadroArte(p.arte);
   $("cartao").innerHTML = `
@@ -502,14 +572,15 @@ function mostrarPedido(r, soConsulta = false) {
   if ($("confirmar")) $("confirmar").onclick = () => confirmar(p);
   $("cancelar").onclick = () => { cartaoVazio(); focar(); };
   carregarMockup(p);
-  if (bloqueado || faltando.length) { bip(false); return; }
-  // Bipou -> já registra. DEPOIS da busca terminar (17/11/2026): chamado
-  // aqui dentro, o "ocupado" da busca ainda estava ligado e o confirmar()
-  // desistia calado -- buscava o pedido e não registrava nada. O botão
-  // "Confirmar" fica de reserva se o automático falhar.
-  if (!jaFez && !soConsulta) setTimeout(() => confirmar(p), 0);
-  else bip(true);
+  if (bloqueado || faltando.length) { bip(false); return false; }
+  // Bipou -> já registra (quem chama: processar). O botão "Confirmar" fica de
+  // reserva se o automático falhar.
+  if (!jaFez && !soConsulta) return true;
+  bip(true);
+  return false;
 }
+
+function vezesNoSetor(r) { return (r.registros || []).filter((x) => x.etapa === sessao.setor).length; }
 
 function jaFezAntes(et, meu) { return et.concluidas.includes(meu); }
 
@@ -568,12 +639,41 @@ async function carregarMockup(p) {
 }
 $("zoom").onclick = () => $("zoom").classList.add("oculto");
 
-async function confirmar(p) {
+async function confirmar(p) {          // toque no botão
   if (ocupado) return;
-  ocupado = true;
+  ocupado = true; emCurso = p.pedido_up;
+  let registrou = false;
+  try { registrou = await registrarPedido(p); }
+  finally { ocupado = false; emCurso = ""; focar(); }
+  seguirFila(registrou);
+}
+
+// A resposta do registro se perdeu na rede: pode ter gravado ou não. Pergunta
+// ao sistema em vez de adivinhar (dizer "não foi" com ela gravada fazia bipar
+// de novo e cair em "JÁ REGISTRADO").
+async function conferirRegistro(p) {
+  cartaoMsg("info", "Internet lenta, conferindo se registrou…", p.pedido_up);
+  await esperar(1500);
+  let r;
+  try { r = await chamar("buscar", {codigo: p.pedido_up}); }
+  catch (e) {
+    if (!(e instanceof ErroDeRede)) throw e;
+    throw new Error("A internet caiu no meio do registro. Quando voltar, bipe esta etiqueta de novo: " +
+      'se aparecer "JÁ REGISTRADO", ela já está certa.');
+  }
+  if (vezesNoSetor(r) <= p.vezes) throw new Error("A internet falhou e este pedido NÃO entrou. Bipe de novo.");
+  const ultimo = r.registros.filter((x) => x.etapa === sessao.setor)
+    .reduce((a, b) => (b.registrado_em >= a.registrado_em ? b : a));
+  return {...ultimo, retrabalho: !!ultimo.retrabalho};
+}
+
+/** Registra e mostra o resultado. Devolve true se ficou registrado. */
+async function registrarPedido(p) {
   if ($("confirmar")) { $("confirmar").disabled = true; $("confirmar").textContent = "Registrando…"; }
   try {
-    const reg = await chamar("registrar", {pedido_up: p.pedido_up});
+    let reg;
+    try { reg = await chamar("registrar", {pedido_up: p.pedido_up}); }
+    catch (e) { if (!(e instanceof ErroDeRede)) throw e; reg = await conferirRegistro(p); }
     const [dia, hora] = reg.registrado_em.split(" "); const [a, m, d] = dia.split("-");
     $("cartao").innerHTML = `<div class="feito"><div class="ok">✓</div>
       <b style="font-size:24px">Produção registrada!</b>
@@ -584,15 +684,21 @@ async function confirmar(p) {
       <span style="color:var(--sub);font-size:13px">ou bipe a próxima etiqueta</span>
       <div id="mockupBox" data-pedido="${esc(p.pedido_up)}" style="width:100%"></div></div>`;
     $("nova").onclick = () => { cartaoVazio(); focar(); };
-    pedidoAtual = null; bip(true); atualizarPainel();
-    carregarMockup(p);
+    pedidoAtual = null; bip(true);
+    if (!fila.length) carregarMockup(p);
+    return true;
   } catch (e) {
     cartaoMsg("erro", "NÃO foi registrado", e.message); bip(false);
-  } finally { ocupado = false; focar(); }
+    return false;
+  }
 }
 
+let painelIndo = false, painelDeNovo = false;
 async function atualizarPainel() {
   if (!sessao) return;
+  // Um por vez: com a rede lenta eles se empilhavam e disputavam com o bip.
+  if (painelIndo) { painelDeNovo = true; return; }
+  painelIndo = true;
   try {
     const d = await chamar("painel");
     const e = d.por_etapa[d.setor];
@@ -607,7 +713,10 @@ async function atualizarPainel() {
     desenharRanking(d.funcionarios);
     comemorar(d);
     $("atualizado").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"});
-  } catch {}
+  } catch {} finally {
+    painelIndo = false;
+    if (painelDeNovo) { painelDeNovo = false; if (!ocupado) atualizarPainel(); }
+  }
 }
 
 // ── Minha meta, ranking e comemoração (Rodrigo, 11/11/2026) ───────────────
@@ -748,11 +857,15 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // só chegava quando alguém recarregasse. A cada 5 min confere o versao.txt
 // do site e, se mudou, recarrega -- só com a tela parada (sem pedido aberto,
 // sem comemoração na tela), pra nunca atrapalhar um bip.
-const VERSAO_PAGINA = "2026-11-30e";
+// 14/12/2026: um cartão vermelho ("JÁ REGISTRADO") esquecido na tela segurava
+// a atualização o dia todo -- sem bip há 2 min, pode recarregar.
+const VERSAO_PAGINA = "2026-12-14a";
+let ultimoToque = Date.now();
+for (const ev of ["keydown", "pointerdown"]) document.addEventListener(ev, () => { ultimoToque = Date.now(); }, true);
 setInterval(async () => {
   try {
     const v = (await (await fetch("versao.txt?t=" + Date.now(), {cache: "no-store"})).text()).trim();
-    const parado = !pedidoAtual && !ocupado && $("festa").classList.contains("oculto");
+    const parado = (!pedidoAtual || Date.now() - ultimoToque > 120000) && !ocupado && !fila.length && $("festa").classList.contains("oculto");
     if (v && v !== VERSAO_PAGINA && parado) location.reload();
   } catch {}
 }, 5 * 60 * 1000);
