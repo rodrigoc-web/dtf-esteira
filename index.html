@@ -91,6 +91,10 @@ header .quem span{font-size:12px;color:#C7CCD6}
 /* Estampa pronta não tem arte do designer: a FOTO DO PRODUTO é a referência (16/12/2026) */
 .sem-arte .foto{width:210px;height:210px;cursor:zoom-in}
 .sem-arte .itens{max-height:none}
+/* Só o nome no filme (Pesca, Do Grau...): a foto é a referência da CAMISETA */
+.so-nome .foto{width:170px;height:170px;cursor:zoom-in}
+.so-nome .itens{max-height:none}
+.item strong{color:var(--texto);font-weight:700}
 @media (max-width:620px){.sem-arte .foto{width:150px;height:150px}}
 .arte-box img{width:100%;border-radius:8px;background:#EBEEF2;display:block}
 .arte-tit{font-size:12px;font-weight:800;color:var(--sub);letter-spacing:.06em;margin-bottom:8px;text-align:left}
@@ -556,7 +560,7 @@ function mostrarPedido(r, soConsulta = false) {
   const itens = p.itens.map((i) => `<div class="item">
       ${i.imagem && /^https?:\/\//.test(i.imagem) ? `<img class="foto" loading="lazy" src="${esc(i.imagem.replace(/^http:/, "https:"))}" alt="" onclick="ampliar(this.src)" onerror="this.style.visibility='hidden'">` : '<div class="foto"></div>'}
       <div><b>${esc(i.nome || "SKU " + i.sku)}</b>
-      <span>SKU ${esc(i.sku)}${i.variacao ? " · " + esc(i.variacao) : ""} · qtd ${i.quantidade}</span></div></div>`).join("");
+      <span>SKU <strong>${esc(i.sku)}</strong>${i.variacao ? " · " + esc(i.variacao) : ""} · qtd ${i.quantidade}</span></div></div>`).join("");
   let aviso = "";
   const feito = (r.registros || []).find((x) => x.etapa === meu && !x.retrabalho);
   const quando = feito ? ` em ${feito.registrado_em.slice(8, 10)}/${feito.registrado_em.slice(5, 7)} às ${feito.registrado_em.slice(11, 16)} por ${esc(feito.operador)}` : "";
@@ -570,7 +574,7 @@ function mostrarPedido(r, soConsulta = false) {
   receberImagens(p, r);                  // vão junto pra tela de "Produção registrada!"
   const arte = quadroArte(p);
   $("cartao").innerHTML = `
-    <div class="ped-lado${arte ? "" : " sem-arte"}" id="pedLado"><div>
+    <div class="ped-lado${arte ? "" : " sem-arte"}${soNome(p) ? " so-nome" : ""}" id="pedLado"><div>
     <div class="ped-topo">${icone}<div><h2>${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}${p.venda ? " · venda " + esc(p.venda) : ""}</div></div></div>
     ${blocoTitulo(p.titulos, p.aviso_arte)}${quadroMockup(p)}
@@ -620,7 +624,7 @@ function quadroArte(p) {
       <div class="arte-espera">A imagem desta arte ainda está chegando. Ela aparece aqui sozinha.<br><br>Enquanto isso, confira pelo nome do arquivo.</div></div>`;
   if (!p.artes.length) return "";
   const n = p.artes.length;
-  return `<div class="arte-box"><div class="arte-tit">${n > 1 ? `${n} ARTES NESTE PEDIDO` : "ARTE DO DESIGNER"}</div>${p.artes.map((a) => `<div class="arte-uma">
+  return `<div class="arte-box"><div class="arte-tit">${soNome(p) ? (n > 1 ? `${n} NOMES PARA PRENSAR` : "NOME PARA PRENSAR") : n > 1 ? `${n} ARTES NESTE PEDIDO` : "ARTE DO DESIGNER"}</div>${p.artes.map((a) => `<div class="arte-uma">
       <img src="${a.imagem}" alt="arte" style="cursor:zoom-in" onclick="ampliar(this.src)">
       <div class="arte-quem">Arte de <b>${esc(a.designer || "—")}</b></div>
       <div class="arte-arq">${esc(a.arquivo || "")}</div></div>`).join("")}</div>`;
@@ -650,8 +654,12 @@ function blocoTitulo(titulos, avisoArte = "") {
   const aviso = avisoArte ? `<div class="bloqueio" style="margin:10px 0"><b>⚠ ARTE REFEITA</b><br>${esc(avisoArte)}</div>` : "";
   return aviso + soTitulo(titulos);
 }
+// Camiseta que já vem estampada: o filme é só o nome do cliente (16/12/2026).
+function soNome(p) { const t = p.titulos || []; return t.length > 0 && t.every((x) => x.so_nome); }
 function soTitulo(titulos) {
   if (!titulos || !titulos.length) return "";
+  if (titulos.every((t) => t.so_nome)) return `<div class="titulo-arq"><small>${titulos.length > 1 ? "NOMES NAS CAMISETAS" : "NOME NA CAMISETA"}</small>
+    ${titulos.map((t) => `<b>${esc(t.titulo)}</b>`).join("")}<small style="margin-top:6px;letter-spacing:0;font-weight:600">A estampa é a da foto do produto.</small></div>`;
   const doDesigner = titulos.some((t) => t.do_designer);
   return `<div class="titulo-arq"><small>${doDesigner ? "ARQUIVO DO DESIGNER" : "ARTE DO PEDIDO"}</small>
     ${titulos.map((t) => `<b>${esc(t.titulo)}</b>`).join("")}</div>`;
@@ -669,9 +677,9 @@ function blocoPedido(p) {
   const itens = p.itens.map((i) => `<div class="item">
       ${i.imagem && /^https?:\/\//.test(i.imagem) ? `<img class="foto" loading="lazy" src="${esc(i.imagem.replace(/^http:/, "https:"))}" alt="" onclick="ampliar(this.src)" onerror="this.style.visibility='hidden'">` : '<div class="foto"></div>'}
       <div><b>${esc(i.nome || "SKU " + i.sku)}</b>
-      <span>SKU ${esc(i.sku)}${i.variacao ? " · " + esc(i.variacao) : ""} · qtd ${i.quantidade}</span></div></div>`).join("");
+      <span>SKU <strong>${esc(i.sku)}</strong>${i.variacao ? " · " + esc(i.variacao) : ""} · qtd ${i.quantidade}</span></div></div>`).join("");
   const arte = quadroArte(p);
-  return `<div class="ped-lado${arte ? "" : " sem-arte"}" id="pedLado" style="text-align:left"><div>
+  return `<div class="ped-lado${arte ? "" : " sem-arte"}${soNome(p) ? " so-nome" : ""}" id="pedLado" style="text-align:left"><div>
     <div class="ped-topo">${icone}<div><h2>Pedido ${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}</div></div></div>
     ${blocoTitulo(p.titulos, p.aviso_arte)}${quadroMockup(p)}${p.sem_cadastro ? AVISO_SEM_CADASTRO : ""}
@@ -933,7 +941,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // sem comemoração na tela), pra nunca atrapalhar um bip.
 // 14/12/2026: um cartão vermelho ("JÁ REGISTRADO") esquecido na tela segurava
 // a atualização o dia todo -- sem bip há 2 min, pode recarregar.
-const VERSAO_PAGINA = "2026-12-16b";
+const VERSAO_PAGINA = "2026-12-16c";
 let ultimoToque = Date.now();
 for (const ev of ["keydown", "pointerdown"]) document.addEventListener(ev, () => { ultimoToque = Date.now(); }, true);
 setInterval(async () => {
