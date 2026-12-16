@@ -101,10 +101,14 @@ header .quem span{font-size:12px;color:#C7CCD6}
 .feito .ok{font-size:64px;color:var(--ok);line-height:1}
 .faixa{border-radius:12px;padding:12px 18px;font-size:19px;font-weight:700;background:var(--ok-bg)}
 .faixa.re{background:var(--aviso-bg)}
+/* Título que o designer deu ao arquivo (15/12/2026) */
+.titulo-arq{border-left:6px solid var(--verde-esc);background:#F4FDE6;border-radius:10px;padding:10px 14px;margin:12px 0 4px;text-align:left}
+.titulo-arq small{display:block;font-size:12px;font-weight:800;color:var(--sub);letter-spacing:.06em}
+.titulo-arq b{display:block;font-size:21px;line-height:1.25;word-break:break-word}
 /* Mockup da designer (23/11/2026) */
 .mockup{margin-top:14px;border:2px solid var(--verde-esc);border-radius:14px;padding:10px;background:#fff;width:100%}
 .mockup .tit{font-weight:800;font-size:15px;margin-bottom:8px;text-align:left}
-.mockup img{display:block;margin:0 auto;max-width:75%;max-height:32vh;border-radius:10px;cursor:zoom-in}
+.mockup img{display:block;margin:0 auto;max-width:100%;max-height:30vh;border-radius:10px;cursor:zoom-in}
 .mockup .sub{color:var(--sub);font-size:13px}
 #zoom{position:fixed;inset:0;z-index:60;background:#000e;display:flex;align-items:center;justify-content:center}
 #zoom img{max-width:96vw;max-height:94vh;border-radius:8px}
@@ -469,6 +473,7 @@ async function buscarNoServidor(codigo) {
 async function processar(codigo) {
   ocupado = true; emCurso = chaveDoBip(codigo);
   let registrou = false;
+  scrollTo(0, 0);                // a tela rolada do pedido anterior escondia o topo deste
   cartaoMsg("info", "Buscando pedido…", emCurso);
   try {
     const r = await buscarNoServidor(codigo);
@@ -553,18 +558,19 @@ function mostrarPedido(r, soConsulta = false) {
   else if (jaFez) aviso = `<div class="msg aviso">A ${esc(sessao.rotulo_setor)} deste pedido já foi registrada${quando}. Confirmar de novo conta como <b>retrabalho</b>.</div>`;
   else if (antes.length) aviso = `<div class="msg aviso">Ainda falta: ${antes.map((e) => ETAPAS.find((x) => x[0] === e)[1]).join(", ")}.</div>`;
   p.vezes = vezesNoSetor(r);             // pra conferir depois, se a resposta do registro se perder
+  p.titulos = r.titulos || [];
   p.arte = r.arte || null;               // vai junto pra tela de "Produção registrada!"
   const arte = quadroArte(p.arte);
   $("cartao").innerHTML = `
     <div class="ped-lado${arte ? "" : " sem-arte"}"><div>
     <div class="ped-topo">${icone}<div><h2>${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}${p.venda ? " · venda " + esc(p.venda) : ""}</div></div></div>
+    ${blocoTitulo(p.titulos)}${quadroMockup(p)}
     <div class="etapas">${ETAPAS.filter(([k]) => ordem.includes(k) || et.concluidas.includes(k)).map(([k, n]) => `<span class="etapa${et.concluidas.includes(k) ? " feita" : ""}${k === meu ? " minha" : ""}">${et.concluidas.includes(k) ? "✓ " : ""}${n}</span>`).join("")}</div>
     ${p.sem_cadastro ? `<div class="msg aviso">Etiqueta ainda sem cadastro no sistema (não passou por computador). Registrada pelo código da etiqueta; os itens aparecem quando o pedido for consultado.</div>` : `<div style="font-weight:700;margin-top:6px">Itens (${p.itens.length})</div>`}
     <div class="itens">${itens}</div>
     <div class="total">Total de peças: ${p.pecas}</div>
     </div>${arte}</div>
-    <div id="mockupBox" data-pedido="${esc(p.pedido_up)}"></div>
     ${aviso}
     ${jaFez && !bloqueado ? `<button class="confirmar" id="confirmar" style="background:#F59E0B">↻ Registrar RETRABALHO — ${esc(sessao.rotulo_setor)}</button>` : ""}
     ${!jaFez && !bloqueado && !faltando.length ? `<button class="confirmar" id="confirmar">✓ Confirmar ${esc(sessao.rotulo_setor)}</button>` : ""}
@@ -596,6 +602,19 @@ function quadroArte(arte) {
       <div class="arte-arq">${esc(arte.arquivo || "")}</div></div>` : "";
 }
 
+// TÍTULO DO ARQUIVO (pedido dos usuários, 15/12/2026): o nome que o designer
+// deu ao salvar, grande, no alto do pedido.
+function blocoTitulo(titulos) {
+  if (!titulos || !titulos.length) return "";
+  const doDesigner = titulos.some((t) => t.do_designer);
+  return `<div class="titulo-arq"><small>${doDesigner ? "ARQUIVO DO DESIGNER" : "ARTE DO PEDIDO"}</small>
+    ${titulos.map((t) => `<b>${esc(t.titulo)}</b>`).join("")}</div>`;
+}
+
+// O mockup fica logo ABAIXO do título, antes dos botões (15/12/2026): no fim
+// do cartão ele caía fora da tela do tablet e parecia que não tinha aparecido.
+function quadroMockup(p) { return `<div id="mockupBox" data-pedido="${esc(p.pedido_up)}"></div>`; }
+
 function blocoPedido(p) {
   const icone = MKT.includes(p.plataforma) ? `<img class="mkt" src="marketplaces/${p.plataforma}.png" alt="">`
     : `<div class="mkt" style="display:flex;align-items:center;justify-content:center;font-size:22px">🛍</div>`;
@@ -607,6 +626,7 @@ function blocoPedido(p) {
   return `<div class="ped-lado${arte ? "" : " sem-arte"}" style="text-align:left"><div>
     <div class="ped-topo">${icone}<div><h2>Pedido ${esc(p.pedido_up)}</h2>
       <div class="sub">${esc(NOME_MKT[p.plataforma] || p.plataforma || "")}${p.loja ? " · " + esc(p.loja) : ""}</div></div></div>
+    ${blocoTitulo(p.titulos)}${quadroMockup(p)}
     <div class="itens">${itens}</div>
     <div class="total">Total de peças: ${p.pecas}</div></div>${arte}</div>`;
 }
@@ -615,7 +635,7 @@ function blocoPedido(p) {
 // também o mockup". A busca só diz se tem; a imagem vem à parte e entra no
 // quadro #mockupBox do pedido certo (se já bipou outro, não pinta).
 const mockupsGuardados = new Map();
-async function carregarMockup(p) {
+async function carregarMockup(p, tentativa = 0) {
   if (!p || !p.mockup) return;
   const pedido = p.pedido_up;
   const caixa = () => { const b = $("mockupBox"); return b && b.dataset.pedido === pedido ? b : null; };
@@ -634,7 +654,12 @@ async function carregarMockup(p) {
     if (mockupsGuardados.size > 20) mockupsGuardados.delete(mockupsGuardados.keys().next().value);
     pintar(m);
   } catch (e) {
-    const c = caixa(); if (c) c.innerHTML = `<div class="mockup"><div class="tit">🖼 MOCKUP</div><span class="sub">Não carregou: ${esc(e.message)}</span></div>`;
+    // A rede falhou SÓ no mockup: tenta de novo sozinho (2x) e deixa um botão.
+    const c = caixa(); if (!c) return;
+    if (e instanceof ErroDeRede && tentativa < 2) { await esperar(3000); return carregarMockup(p, tentativa + 1); }
+    c.innerHTML = `<div class="mockup"><div class="tit">🖼 MOCKUP</div><span class="sub">Não carregou: ${esc(e.message)}</span>
+      <button class="btn contorno" style="width:100%;margin-top:8px;height:48px">Carregar o mockup</button></div>`;
+    c.querySelector("button").onclick = () => carregarMockup(p);
   }
 }
 $("zoom").onclick = () => $("zoom").classList.add("oculto");
@@ -682,7 +707,7 @@ async function registrarPedido(p) {
       <div style="width:100%;margin-top:6px">${blocoPedido(p)}</div>
       <button class="btn verde" style="margin-top:10px;width:260px" id="nova">Nova leitura</button>
       <span style="color:var(--sub);font-size:13px">ou bipe a próxima etiqueta</span>
-      <div id="mockupBox" data-pedido="${esc(p.pedido_up)}" style="width:100%"></div></div>`;
+      </div>`;
     $("nova").onclick = () => { cartaoVazio(); focar(); };
     pedidoAtual = null; bip(true);
     if (!fila.length) carregarMockup(p);
@@ -859,7 +884,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // sem comemoração na tela), pra nunca atrapalhar um bip.
 // 14/12/2026: um cartão vermelho ("JÁ REGISTRADO") esquecido na tela segurava
 // a atualização o dia todo -- sem bip há 2 min, pode recarregar.
-const VERSAO_PAGINA = "2026-12-14a";
+const VERSAO_PAGINA = "2026-12-15a";
 let ultimoToque = Date.now();
 for (const ev of ["keydown", "pointerdown"]) document.addEventListener(ev, () => { ultimoToque = Date.now(); }, true);
 setInterval(async () => {
